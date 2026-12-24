@@ -1,0 +1,27 @@
+{
+  "name": "focus-guard",
+  "private": true,
+  "version": "0.3.4",
+  "description": "Blocks X, YouTube, Instagram and Threads during work hours, following the FocusBlock daemon.",
+  "type": "module",
+  "engines": {
+    "node": "^20.19.0 || ^22.13.0 || >=24"
+  },
+  "scripts": {
+    "build:zip": "node scripts/build-extension-zip.js",
+    "check": "npm run lint && npm run format:check",
+    "e2e": "node scripts/e2e.js",
+    "format": "prettier --write . --ignore-unknown",
+    "format:check": "prettier --check . --ignore-unknown",
+    "lint": "eslint .",
+    "reload:extension": "node scripts/reload-extension.js",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "chrome-remote-interface": "^0.33.3",
+    "eslint": "^10.7.0",
+    "globals": "^17.7.0",
+    "prettier": "^3.9.6"
+  }
+}

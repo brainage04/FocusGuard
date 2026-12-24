@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "FocusGuard e2e relay stand-in",
+  "version": "0.0.1",
+  "description": "Test fixture: attaches chrome.debugger to tabs the way a browser relay does.",
+  "permissions": ["debugger", "tabs", "tabGroups"],
+  "background": { "service_worker": "sw.js" }
+}

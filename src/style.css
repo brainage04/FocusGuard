@@ -1,0 +1,63 @@
+:root {
+  color-scheme: light dark;
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+}
+
+body {
+  margin: 0;
+}
+
+body.page {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  text-align: center;
+}
+
+body.popup {
+  box-sizing: border-box;
+  padding: 12px 16px 16px;
+  width: 260px;
+}
+
+h1 {
+  font-size: 1.4em;
+  margin: 0 0 0.4em;
+}
+
+body.popup h1 {
+  font-size: 1.1em;
+}
+
+dl {
+  display: grid;
+  gap: 2px 12px;
+  grid-template-columns: auto 1fr;
+  margin: 0 0 12px;
+}
+
+dt {
+  opacity: 0.7;
+}
+
+dd {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  padding: 6px 14px;
+}
+
+.error {
+  color: #c62828;
+  min-height: 1.5em;
+}
+
+@media (prefers-color-scheme: dark) {
+  .error {
+    color: #ef9a9a;
+  }
+}

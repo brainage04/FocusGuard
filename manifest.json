@@ -1,0 +1,61 @@
+{
+  "manifest_version": 3,
+  "name": "FocusGuard",
+  "version": "0.3.4",
+  "description": "Blocks X, YouTube (except allowed channels), Instagram and Threads during work hours, following the FocusBlock daemon.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2H1/p1I2cyfLq1cuPr0Fqk73Y13LKcfi83nRqFAjOu6ib4fgccxMKEHCW6bsapi75zlPHqDtm8R4vN2tTGc6LEO09mN84ze2yBLjZq0+rRJU5VN4W9iNBqeb1eCBjlXmZL0gPYDb/fPEF9qDfmNwjxeQxCAwQAT9jf1x6p6kwoHC2wHTWQj+NGM5VIjSmGh8blAwrXmg7hH6q4t773ARD1YRYiQ0CIqICOzWcBJuMcU8aNLO7ywZn/65lxkYrYGrC2MrNdZpbVRJYUQBtiZyIYZp6sbq0eVQSjzPFYw0IeW2z1v4OmVS8hiosHiBTbxtGgbg/y1s2ZjAVmYyB+t//QIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": ["alarms", "debugger", "nativeMessaging", "storage", "tabs", "webNavigation"],
+  "host_permissions": ["https://www.youtube.com/*"],
+  "background": {
+    "service_worker": "src/sw.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "FocusGuard",
+    "default_popup": "src/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.x.com/*",
+        "*://*.twitter.com/*",
+        "*://*.youtube.com/*",
+        "*://*.youtu.be/*",
+        "*://*.youtube-nocookie.com/*",
+        "*://*.instagram.com/*",
+        "*://*.threads.net/*",
+        "*://*.threads.com/*"
+      ],
+      "js": ["src/shield.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["src/blocked.html"],
+      "matches": [
+        "*://*.x.com/*",
+        "*://*.twitter.com/*",
+        "*://*.youtube.com/*",
+        "*://*.youtu.be/*",
+        "*://*.youtube-nocookie.com/*",
+        "*://*.instagram.com/*",
+        "*://*.threads.net/*",
+        "*://*.threads.com/*"
+      ]
+    }
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
