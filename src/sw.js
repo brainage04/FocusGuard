@@ -19,12 +19,15 @@ const REDIRECT_DEDUPE_MS = 750;
 const REDIRECT_ESCALATE_MS = 3000;
 const KEEPALIVE_ALARM = "keepalive";
 const KEEPALIVE_PERIOD_MINUTES = 0.5;
+// Chrome before 120 clamps a shorter period to one minute; accept that when looking for an alarm.
+const SLOWEST_KEEPALIVE_PERIOD_MINUTES = 1;
 const MSG_SHIELD_QUERY = "shield?";
 const MSG_SHIELD = "shield";
 const MSG_REPLACE = "replace";
 const MSG_YOUTUBE = "youtube";
 const YOUTUBE_KEY = "youtubeChannels";
 const RESOLVED_KEY = "youtubeResolved";
+const HEADLESS_KEY = "headless";
 const LOOKUP_TIMEOUT_MS = 10_000;
 const LOOKUP_RETRY_MS = 30_000;
 const MAX_RESOLVED = 500;
@@ -38,6 +41,7 @@ let port = null;
 let nextRequestId = 1;
 let boundaryTimer;
 let sweepQueue = Promise.resolve();
+let storageQueue = Promise.resolve();
 const pendingRequests = new Map();
 const lastRedirect = new Map();
 // The allowed channels (from the native host) and the channel found for each video that was looked
@@ -47,15 +51,27 @@ let youtubeChannels = [];
 // video ID -> { pending } or { failedAt }; a failed lookup is tried again after LOOKUP_RETRY_MS.
 const lookups = new Map();
 
-const ready = chrome.storage.local.get([STATE_KEY, YOUTUBE_KEY, RESOLVED_KEY]).then((stored) => {
-  state = stored[STATE_KEY] ?? null;
-  setYoutubeChannels(stored[YOUTUBE_KEY]);
-  for (const entry of Array.isArray(stored[RESOLVED_KEY]) ? stored[RESOLVED_KEY] : []) {
-    if (Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "string") {
-      youtube.resolved.set(entry[0], entry[1]);
+const ready = Promise.all([
+  chrome.storage.local.get([STATE_KEY, YOUTUBE_KEY, RESOLVED_KEY]),
+  chrome.storage.session.get(HEADLESS_KEY)
+])
+  .then(([stored, session]) => {
+    state = stored[STATE_KEY] ?? null;
+    headless = session[HEADLESS_KEY] === true;
+    setYoutubeChannels(stored[YOUTUBE_KEY]);
+    for (const entry of Array.isArray(stored[RESOLVED_KEY]) ? stored[RESOLVED_KEY] : []) {
+      if (Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "string") {
+        youtube.resolved.set(entry[0], entry[1]);
+      }
     }
-  }
-});
+  })
+  .catch(() => {});
+
+// Writes are queued so an older state or channel list cannot land in storage after a newer one.
+function persist(fields, area = "local") {
+  storageQueue = storageQueue.then(() => chrome.storage[area].set(fields)).catch(() => {});
+  return storageQueue;
+}
 
 function currentPhase() {
   return effectivePhase(state, Date.now());
@@ -70,7 +86,7 @@ function rememberChannel(video, channel) {
   youtube.resolved.delete(video);
   youtube.resolved.set(video, channel);
   trimResolved(youtube.resolved, youtube.channels, MAX_RESOLVED, video);
-  chrome.storage.local.set({ [RESOLVED_KEY]: [...youtube.resolved] });
+  persist({ [RESOLVED_KEY]: [...youtube.resolved] });
 }
 
 async function fetchChannel(video) {
@@ -223,7 +239,7 @@ async function stillShows(tabId, url, committed) {
 function applyYoutube(next) {
   setYoutubeChannels(next);
   sweep();
-  return chrome.storage.local.set({ [YOUTUBE_KEY]: youtubeChannels });
+  return persist({ [YOUTUBE_KEY]: youtubeChannels });
 }
 
 function sendShield(tabId, on) {
@@ -288,17 +304,26 @@ function armBoundary() {
 }
 
 function applyState(nextState, nextHeadless) {
+  let headlessChanged = false;
+  if (typeof nextHeadless === "boolean" && nextHeadless !== headless) {
+    headless = nextHeadless;
+    headlessChanged = true;
+  }
   if (!acceptState(state, nextState, freshConnection)) {
+    if (headlessChanged) {
+      persist({ [HEADLESS_KEY]: headless }, "session");
+      sweepAfterChange();
+    }
     return undefined;
   }
   freshConnection = false;
   state = nextState;
-  if (typeof nextHeadless === "boolean") {
-    headless = nextHeadless;
+  if (headlessChanged) {
+    persist({ [HEADLESS_KEY]: headless }, "session");
   }
   armBoundary();
   sweepAfterChange();
-  return chrome.storage.local.set({ [STATE_KEY]: nextState });
+  return persist({ [STATE_KEY]: nextState });
 }
 
 function onHostMessage(message) {
@@ -322,20 +347,29 @@ function failPendingRequests(error) {
   }
 }
 
-function connect() {
+async function connect() {
   if (port) {
     return;
   }
+  await ready;
+  if (port) {
+    return;
+  }
+  let next;
   try {
-    port = chrome.runtime.connectNative(HOST_NAME);
+    next = chrome.runtime.connectNative(HOST_NAME);
   } catch {
     setTimeout(connect, RECONNECT_MS);
     return;
   }
+  port = next;
   freshConnection = true;
-  port.onMessage.addListener(onHostMessage);
-  port.onDisconnect.addListener(() => {
+  next.onMessage.addListener(onHostMessage);
+  next.onDisconnect.addListener(() => {
     void chrome.runtime.lastError;
+    if (port !== next) {
+      return;
+    }
     port = null;
     freshConnection = true;
     failPendingRequests("FocusGuard lost its connection to the block daemon.");
@@ -343,12 +377,14 @@ function connect() {
   });
 }
 
-function requestHost(fields) {
+async function requestHost(fields) {
+  await ready;
+  await connect();
+  const active = port;
+  if (!active) {
+    return { ok: false, error: "FocusGuard cannot reach the block daemon." };
+  }
   return new Promise((resolve) => {
-    if (!port) {
-      resolve({ ok: false, error: "FocusGuard cannot reach the block daemon." });
-      return;
-    }
     const id = nextRequestId;
     nextRequestId += 1;
     const timer = setTimeout(() => {
@@ -360,8 +396,34 @@ function requestHost(fields) {
       pendingRequests.delete(id);
       resolve(reply);
     });
-    port.postMessage({ ...fields, id });
+    try {
+      active.postMessage({ ...fields, id });
+    } catch {
+      clearTimeout(timer);
+      pendingRequests.delete(id);
+      resolve({ ok: false, error: "FocusGuard cannot reach the block daemon." });
+    }
   });
+}
+
+// Keep the single keepalive alarm without restarting its schedule every time the worker wakes,
+// and replace an alarm that has the wrong period (for example from an earlier version).
+function ensureKeepaliveAlarm() {
+  return chrome.alarms
+    .get(KEEPALIVE_ALARM)
+    .then((alarm) => {
+      if (
+        !alarm ||
+        typeof alarm.periodInMinutes !== "number" ||
+        alarm.periodInMinutes > SLOWEST_KEEPALIVE_PERIOD_MINUTES
+      ) {
+        return chrome.alarms.create(KEEPALIVE_ALARM, {
+          periodInMinutes: KEEPALIVE_PERIOD_MINUTES
+        });
+      }
+      return undefined;
+    })
+    .catch(() => {});
 }
 
 // A tab is shielded when it is exempt only because an agent has the debugger attached.
@@ -422,11 +484,15 @@ chrome.tabs.onReplaced.addListener((addedTabId) => {
 });
 chrome.tabs.onRemoved.addListener((tabId) => lastRedirect.delete(tabId));
 
-chrome.alarms.onAlarm.addListener(() => {
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm?.name !== KEEPALIVE_ALARM) {
+    return;
+  }
+  ensureKeepaliveAlarm();
   connect();
   sweep();
 });
-chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: KEEPALIVE_PERIOD_MINUTES });
+ensureKeepaliveAlarm();
 
 // Catches agents that attach a debugger after the tab loaded, and agents that detach.
 setInterval(() => {

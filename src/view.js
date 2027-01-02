@@ -77,15 +77,22 @@ export async function readState() {
 }
 
 // Calls render(state) now, when the stored state changes, and once a second (clock-driven text).
+// The change listener starts before the first read so a state stored in between is not missed.
 export async function keepRendered(render) {
-  let state = await readState();
-  render(state);
+  let state = null;
+  let changed = false;
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && STATE_KEY in changes) {
+      changed = true;
       state = changes[STATE_KEY].newValue ?? null;
       render(state);
     }
   });
+  const initial = await readState();
+  if (!changed) {
+    state = initial;
+    render(state);
+  }
   setInterval(() => render(state), REFRESH_MS);
 }
 

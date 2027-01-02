@@ -1,6 +1,6 @@
 # FocusGuard
 
-Chrome Manifest V3 extension that blocks X, YouTube, and Instagram during work hours. It is one part of FocusBlock: a root daemon decides the phase (work, break, override, off) and publishes it, a native messaging host hands it to this extension, and the extension applies it to each tab.
+Chrome Manifest V3 extension that blocks X, YouTube, Instagram and Threads during work hours. It is one part of FocusBlock: a root daemon decides the phase (work, break, override, off) and publishes it, a native messaging host hands it to this extension, and the extension applies it to each tab.
 
 Extension ID: `dahegffegkbgacmgnmpkbeblkmgkmgjl` (set by the `key` field in `manifest.json`). The daemon and the native host live outside this repo.
 
@@ -10,23 +10,24 @@ See [PRIVACY.md](./PRIVACY.md) for what the extension reads and where it sends i
 
 `src/rules.js` holds the rules as pure functions.
 
-| Phase    | X (x.com, twitter.com) | YouTube (all hosts) | Instagram |
-| -------- | ---------------------- | ------------------- | --------- |
-| work     | blocked                | blocked             | blocked   |
-| break    | open                   | open                | open      |
-| override | open                   | open                | open      |
-| off      | open                   | open                | open      |
+| Phase    | X (x.com, twitter.com) | YouTube (all hosts) | Instagram | Threads (threads.net, threads.com) |
+| -------- | ---------------------- | ------------------- | --------- | ---------------------------------- |
+| work     | blocked                | blocked             | blocked   | blocked                            |
+| break    | open                   | open                | open      | open                               |
+| override | open                   | open                | open      | open                               |
+| off      | open                   | open                | open      | open                               |
 
 - Only `work` blocks anything. `break`, `override`, `off` and any other phase open every page, and nothing is hidden or filtered inside a page.
 - A host matches when it is the listed name or a subdomain of it, case-insensitively and ignoring a trailing dot. `notx.com` and `x.com.evil.test` do not match.
 - YouTube hosts: `youtube.com` (including `m.`, `music.`, and Shorts), `youtu.be`, `youtube-nocookie.com`. All are open during a break.
+- Threads hosts: `threads.net` and `threads.com`, including subdomains such as `www.`.
 - Videos of allowed YouTube channels (see "YouTube allowlist") are the exception during work.
 - Only `http` and `https` URLs are judged. The extension's own pages and other schemes are never blocked.
 - `effectivePhase(state, now)` falls back by itself when the daemon is silent: a `break` or `override` whose `phaseEnd` has passed becomes `work` while `now < workEnd`, otherwise `off`. A `work` state whose `phaseEnd` has passed with `workEnd` also passed is `off`. With no state ever received nothing is blocked.
 
 ## How it works
 
-- `src/sw.js` (service worker): connects to the native host `dev.brainage.focus_guard` with `chrome.runtime.connectNative` and reconnects after 1 s. It stores the last state in `chrome.storage.local`. A timer fires at the next `phaseEnd` or `workEnd` so a break ends on time even when the daemon's push is late. A 30 s alarm starts the worker again if Chrome stopped it, and the worker reconnects.
+- `src/sw.js` (service worker): connects to the native host `dev.brainage.focus_guard` with `chrome.runtime.connectNative` and reconnects after 1 s. It stores the last state in `chrome.storage.local` and the agent session's `headless` flag in `chrome.storage.session`, so a restarted worker neither loses the phase nor blocks a headless browser before the host reconnects. A timer fires at the next `phaseEnd` or `workEnd` so a break ends on time even when the daemon's push is late. A 30 s alarm starts the worker again if Chrome stopped it, and the worker reconnects; the alarm is created only when it is missing or has the wrong period, so a worker restart does not reset its schedule.
 - Per-tab enforcement: each tab is judged on `webNavigation.onBeforeNavigate`, `onCommitted`, `onHistoryStateUpdated` (in-page navigation such as YouTube opening `/shorts/x`), `onReferenceFragmentUpdated`, and `tabs.onUpdated`, `onCreated`, `onReplaced`. A blocked tab goes to `src/blocked.html?u=<original URL>`. A document that already loaded is replaced from inside the page, so Back does not return to the blocked URL.
 - State order: the host answers requests and forwards pushes from two threads, so a late reply can arrive after a newer push. A state whose `seq` is lower than the current one is ignored (`acceptState` in `src/rules.js`), except the first state after a (re)connect or a `down` message, and any state without a numeric `seq`.
 - Redirect decisions are re-checked after each `await` (debugger lookup, tab lookup): if the phase stopped blocking or the tab moved on, the tab is not redirected. One more sweep runs 1 s after every state change or boundary, so a redirect that was already in flight is repaired.
@@ -77,7 +78,7 @@ npm test           # node --test test/*.test.js
 node scripts/e2e.js
 ```
 
-`npm test` runs the unit tests for `effectivePhase`, `nextBoundary`, `acceptState`, and `verdict` in `test/rules.test.js`, plus a check that the manifest's host patterns cover every blocked host. `test/youtube.test.js` covers the YouTube allowlist: allowed video, other channel's video, a video not looked up yet, Shorts, embeds, the home page and feeds, channel pages, lookalike hosts, the reader of a watch page's channel, the cache trimming, and the list the host sends. `test/non-work.test.js` pins that every phase except work opens every blocked URL, and that the manifest injects only `src/shield.js`.
+`npm test` runs the unit tests for `effectivePhase`, `nextBoundary`, `acceptState`, and `verdict` in `test/rules.test.js`, plus a check that the manifest's host patterns cover every blocked host. `test/youtube.test.js` covers the YouTube allowlist: allowed video, other channel's video, a video not looked up yet, Shorts, embeds, the home page and feeds, channel pages, lookalike hosts, the reader of a watch page's channel, the cache trimming, and the list the host sends. `test/non-work.test.js` pins that every phase except work opens every blocked URL, and that the manifest injects only `src/shield.js`. `test/sw.test.js` runs the service worker against a fake `chrome` for wake ordering, stale `seq` handling, the persisted agent session flag, serialized storage writes and the keepalive alarm; `test/view.test.js` covers the initial state read race in `keepRendered`.
 
 ### End-to-end harness
 
@@ -137,7 +138,7 @@ Checks it makes:
 npm run build:zip
 ```
 
-Writes `dist/focus-guard-0.3.2.zip` with `manifest.json`, `icons/`, and `src/`. `npm run reload:extension` reloads an unpacked copy in a Chrome that runs with `--remote-debugging-port=9222`.
+Writes `dist/focus-guard-<version>.zip` (the version from `package.json`, currently `focus-guard-0.3.4.zip`) with `manifest.json`, `icons/`, and `src/`. `npm run reload:extension` reloads an unpacked copy in a Chrome that runs with `--remote-debugging-port=9222`.
 
 ## Files
 

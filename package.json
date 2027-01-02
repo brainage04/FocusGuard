@@ -1,6 +1,7 @@
 {
   "name": "focus-guard",
   "private": true,
+  "license": "MIT",
   "version": "0.3.4",
   "description": "Blocks X, YouTube, Instagram and Threads during work hours, following the FocusBlock daemon.",
   "type": "module",
